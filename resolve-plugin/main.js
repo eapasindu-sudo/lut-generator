@@ -3,6 +3,7 @@ const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const https = require('https');
 const { buildDRX } = require('./grade.js');
 
 const PLUGIN_ID = 'com.eapasindu.copycat';
@@ -175,6 +176,43 @@ handle('restore', async () => {
 handle('finish', async () => { const s = session; session = null; return { ccVersion: s && s.ccVersion }; });
 handle('log', async () => logLines.join('\n'));
 handle('openUrl', async ({ url }) => { if (/^https:\/\//.test(url)) await shell.openExternal(url); return true; });
+
+// ---- updates (GitHub releases tagged copycat-vX.Y.Z) -------------------------------------
+const REPO = 'eapasindu-sudo/lut-generator';
+const cmpVer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
+function httpGet(url, asStream, hops = 0) {
+  return new Promise((res, rej) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'CopyCat-Resolve/' + VERSION, Accept: asStream ? 'application/octet-stream' : 'application/vnd.github+json' } }, r => {
+      if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && hops < 6) { r.resume(); return httpGet(r.headers.location, asStream, hops + 1).then(res, rej); }
+      if (r.statusCode !== 200) { r.resume(); return rej(new Error('HTTP ' + r.statusCode)); }
+      if (asStream) return res(r);
+      let d = ''; r.setEncoding('utf8'); r.on('data', c => d += c); r.on('end', () => { try { res(JSON.parse(d)); } catch (e) { rej(e); } });
+    });
+    req.setTimeout(20000, () => req.destroy(new Error('timeout')));
+    req.on('error', rej);
+  });
+}
+let latest = null;
+handle('checkUpdate', async () => {
+  const rels = await httpGet(`https://api.github.com/repos/${REPO}/releases?per_page=30`);
+  const list = (Array.isArray(rels) ? rels : []).filter(r => !r.draft && /^copycat-v\d+\.\d+\.\d+$/.test(r.tag_name))
+    .map(r => ({ version: r.tag_name.slice('copycat-v'.length), asset: (r.assets || []).find(a => /\.exe$/i.test(a.name)), page: r.html_url }))
+    .filter(r => r.asset).sort((a, b) => cmpVer(b.version, a.version));
+  latest = list[0] || null;
+  return { current: VERSION, latest: latest && latest.version, available: !!latest && cmpVer(latest.version, VERSION) > 0, page: latest && latest.page };
+});
+handle('installUpdate', async () => {
+  if (!latest) throw new Error('Update check eka mulinma karanna.');
+  if (!/^https:\/\/github\.com\/eapasindu-sudo\/lut-generator\/releases\/download\//.test(latest.asset.browser_download_url)) throw new Error('Unexpected download URL');
+  fs.mkdirSync(TMP, { recursive: true });
+  const file = path.join(TMP, latest.asset.name.replace(/[^\w.\-]+/g, '_'));
+  const stream = await httpGet(latest.asset.browser_download_url, true);
+  await new Promise((res, rej) => { const out = fs.createWriteStream(file); stream.pipe(out); out.on('finish', res); out.on('error', rej); stream.on('error', rej); });
+  if (fs.statSync(file).size !== latest.asset.size) throw new Error('Download eka sampurna na.');
+  const err = await shell.openPath(file);
+  if (err) throw new Error(err);
+  return { file, version: latest.version };
+});
 
 // ---- window --------------------------------------------------------------------------
 let win;

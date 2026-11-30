@@ -8,6 +8,10 @@ Reference image ekak (screenshot ekak unath kamak na) dammama, eke grade eka Res
 1. [Releases](https://github.com/eapasindu-sudo/lut-generator/releases) walin `CopyCat-Resolve-Setup-x.y.z.exe` download karala run karanna (admin permission ahanawa).
 2. Resolve restart karanna → **Workspace → Workflow Integrations → CopyCat**.
 
+Aluth version ekak awama panel eke uda "Update" button ekak penawa — click karama installer eka download wela open wenawa.
+
+**Windows Defender / SmartScreen:** installer eka code-signed na. "Windows protected your PC" awoth **More info → Run anyway**. Defender eka file eka quarantine kaloth: Windows Security → Virus & threat protection → Protection history → **Allow on device**, saha file eka https://www.microsoft.com/en-us/wdsi/filesubmission ekata false positive widihata submit karanna.
+
 ## Use
 1. Color page eke playhead eka clip eka uda thiyanna.
 2. **Choose reference** → reference photo(s) thoranna.

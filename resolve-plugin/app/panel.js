@@ -137,5 +137,20 @@ async function poll() {
   try { const s = await api.status(); $('conn').textContent = `Resolve: ${s.project} · ${s.clip}`; }
   catch (e) { $('conn').textContent = 'Resolve: ' + e.message; }
 }
+async function checkUpdate() {
+  try {
+    const u = await api.checkUpdate();
+    if (!u.available) return;
+    $('updText').textContent = `CopyCat ${u.latest} thiyenawa (oya thiyenne ${u.current}).`;
+    $('update').hidden = false;
+  } catch (e) { /* offline: ignore */ }
+}
+$('updBtn').addEventListener('click', async () => {
+  const b = $('updBtn'); b.disabled = true; $('updText').textContent = 'Download karanawa…';
+  try { const r = await api.installUpdate(); $('updText').textContent = `Installer eka open una (v${r.version}). Install karala Resolve restart karanna.`; }
+  catch (e) { $('updText').textContent = 'Update eka fail una: ' + e.message; b.disabled = false; }
+});
+setTimeout(checkUpdate, 2500);
+
 poll(); setInterval(() => { if (!st.busy) poll(); }, 4000);
 }

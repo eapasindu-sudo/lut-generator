@@ -39,8 +39,8 @@ jobs:
       - name: Check scripts load
         run: node -e "require('./grade.js'); console.log('grade.js ok')"
 
-      - name: Install NSIS
-        run: choco install nsis -y --no-progress
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
 
       - name: Build installer
         shell: pwsh
@@ -48,7 +48,9 @@ jobs:
           $v = node -p "require('./package.json').version"
           "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
           New-Item -ItemType Directory -Force dist | Out-Null
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$v" installer.nsi
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          & $iscc "/DAppVersion=$v" installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
           Get-ChildItem dist
 
       - uses: actions/upload-artifact@v4

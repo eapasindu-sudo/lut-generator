@@ -10,5 +10,7 @@ contextBridge.exposeInMainWorld('resolveApi', {
   restore: () => call('restore'),
   finish: () => call('finish'),
   log: () => call('log'),
+  checkUpdate: () => call('checkUpdate'),
+  installUpdate: () => call('installUpdate'),
   openUrl: url => call('openUrl', { url }),
 });
