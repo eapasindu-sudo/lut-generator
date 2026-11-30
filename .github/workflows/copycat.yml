@@ -1,0 +1,71 @@
+name: Build CopyCat Resolve plugin
+
+# Builds the Windows installer for the CopyCat Workflow Integration plugin and publishes it
+# as a pre-release tagged copycat-v<version> (pre-release so the LUT Generator app's
+# auto-updater keeps tracking its own v* releases).
+on:
+  push:
+    branches: [main]
+    paths: ['resolve-plugin/**', '.github/workflows/copycat.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: resolve-plugin
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install runtime dependencies
+        run: npm install --omit=dev --no-audit --no-fund
+
+      - name: Stage plugin folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/plugin | Out-Null
+          Copy-Item main.js, preload.js, grade.js, manifest.xml, package.json -Destination build/plugin
+          Copy-Item app, vendor, node_modules -Destination build/plugin -Recurse
+          Get-ChildItem build/plugin -Recurse -File | Measure-Object -Sum Length | ForEach-Object { "files: $($_.Count)  bytes: $($_.Sum)" }
+
+      - name: Check scripts load
+        run: node -e "require('./grade.js'); console.log('grade.js ok')"
+
+      - name: Install NSIS
+        run: choco install nsis -y --no-progress
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $v = node -p "require('./package.json').version"
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
+          New-Item -ItemType Directory -Force dist | Out-Null
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$v" installer.nsi
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CopyCat-Resolve-Setup
+          path: resolve-plugin/dist/*.exe
+
+      - name: Publish pre-release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "copycat-v$env:VERSION"
+          $exe = "dist/CopyCat-Resolve-Setup-$env:VERSION.exe"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $exe --clobber
+          } else {
+            gh release create $tag $exe --prerelease --latest=false --title "CopyCat for DaVinci Resolve $env:VERSION" --notes "CopyCat Workflow Integration plugin for DaVinci Resolve Studio 20. Run the installer, restart Resolve, then Workspace > Workflow Integrations > CopyCat."
+          }

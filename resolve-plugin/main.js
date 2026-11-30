@@ -1,0 +1,187 @@
+// CopyCat for DaVinci Resolve Studio — Workflow Integration plugin (Electron main process)
+const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { buildDRX } = require('./grade.js');
+
+const PLUGIN_ID = 'com.eapasindu.copycat';
+const VERSION = require('./package.json').version;
+const IS_WIN = process.platform === 'win32';
+const PROGRAMDATA = process.env.PROGRAMDATA || 'C:\\ProgramData';
+const RESOLVE_SUPPORT = IS_WIN
+  ? path.join(PROGRAMDATA, 'Blackmagic Design', 'DaVinci Resolve', 'Support')
+  : '/Library/Application Support/Blackmagic Design/DaVinci Resolve';
+const LUT_DIR = path.join(RESOLVE_SUPPORT, 'LUT', 'CopyCat');
+const TMP = path.join(os.tmpdir(), 'copycat-resolve');
+
+// ---- Resolve connection --------------------------------------------------------------
+function loadWI() {
+  const candidates = [
+    path.join(__dirname, 'WorkflowIntegration.node'),
+    path.join(RESOLVE_SUPPORT, 'Developer', 'Workflow Integrations', 'Examples', 'SamplePlugin', 'WorkflowIntegration.node'),
+  ];
+  for (const p of candidates) { try { if (fs.existsSync(p)) return require(p); } catch (e) { log('WI load failed', p, e.message); } }
+  throw new Error('WorkflowIntegration.node hambune na. CopyCat installer eka aye run karanna.');
+}
+let WI = null, resolve = null;
+async function getResolve() {
+  if (resolve) return resolve;
+  WI = WI || loadWI();
+  if (typeof WI.InitializePromise === 'function') {
+    if (!(await WI.InitializePromise(PLUGIN_ID))) throw new Error('Resolve ekata connect wenna bari una.');
+    resolve = await WI.GetResolvePromise();
+  } else {
+    if (!WI.Initialize(PLUGIN_ID)) throw new Error('Resolve ekata connect wenna bari una.');
+    resolve = WI.GetResolve();
+  }
+  if (!resolve) throw new Error('Resolve object eka labune na.');
+  return resolve;
+}
+const wait = ms => new Promise(r => setTimeout(r, ms));
+let logLines = [];
+function log(...a) { const s = new Date().toISOString().slice(11, 19) + ' ' + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' '); logLines.push(s); if (logLines.length > 400) logLines.shift(); console.log(s); }
+
+async function ctx() {
+  const r = await getResolve();
+  const pm = await r.GetProjectManager();
+  const project = await pm.GetCurrentProject();
+  if (!project) throw new Error('Project ekak open karala na.');
+  const timeline = await project.GetCurrentTimeline();
+  if (!timeline) throw new Error('Timeline ekak open karala na.');
+  const item = await timeline.GetCurrentVideoItem();
+  if (!item) throw new Error('Playhead eka clip ekak uda thiyanna (Color page eke).');
+  return { r, project, timeline, item };
+}
+
+// ---- session state (one grading session at a time) ------------------------------------
+let session = null; // { itemName, original:{versionName,versionType}, ccVersion, lutPath, width, height }
+
+async function exportFrame(project, tag) {
+  fs.mkdirSync(TMP, { recursive: true });
+  const file = path.join(TMP, `${tag}-${Date.now()}.png`);
+  let ok = false;
+  for (let i = 0; i < 3 && !ok; i++) {
+    await wait(i ? 700 : 450); // let the viewer re-render the new grade
+    ok = await project.ExportCurrentFrameAsStill(file);
+    ok = ok && fs.existsSync(file) && fs.statSync(file).size > 0;
+  }
+  if (!ok) throw new Error('Current frame eka export karanna bari una (Color page eke playhead eka clip ekak uda da?).');
+  const buf = fs.readFileSync(file);
+  fs.unlink(file, () => {});
+  return buf;
+}
+
+async function graphOf(item) {
+  const g = await item.GetNodeGraph(1);
+  if (!g) throw new Error('Node graph eka ganna bari una.');
+  return g;
+}
+
+async function applyNodes(nodes, label) {
+  const { project, item } = await ctx();
+  const drx = await buildDRX(nodes, { label, width: session.width, height: session.height });
+  fs.mkdirSync(TMP, { recursive: true });
+  const file = path.join(TMP, `copycat-${Date.now()}.drx`);
+  fs.writeFileSync(file, drx);
+  const graph = await graphOf(item);
+  const ok = await graph.ApplyGradeFromDRX(file, 0);
+  fs.unlink(file, () => {});
+  if (!ok) throw new Error('Resolve eka grade (DRX) eka apply kale na.');
+  if (session.lutPath) {
+    const lutOk = await graph.SetLUT(1, session.lutPath);
+    if (!lutOk) log('SetLUT failed', session.lutPath);
+  }
+  return exportFrame(project, 'graded');
+}
+
+// ---- IPC ----------------------------------------------------------------------------
+function handle(name, fn) {
+  ipcMain.handle(name, async (_e, arg) => {
+    try { return { ok: true, data: await fn(arg || {}) }; }
+    catch (e) { log('ERR', name, e && e.stack || String(e)); return { ok: false, error: e && e.message || String(e) }; }
+  });
+}
+
+handle('status', async () => {
+  const { r, project, timeline, item } = await ctx();
+  return {
+    project: await project.GetName(), timeline: await timeline.GetName(), clip: await item.GetName(),
+    page: await r.GetCurrentPage(), session: !!session, version: VERSION,
+  };
+});
+
+// Start: new local version (original kept), neutral node tree + input LUT, export neutral frame
+handle('prepare', async ({ space, lutText, lutName }) => {
+  const { r, project, item } = await ctx();
+  if ((await r.GetCurrentPage()) !== 'color') { await r.OpenPage('color'); await wait(600); }
+  if (session && session.itemId === (await item.GetUniqueId())) {
+    // re-run on the same clip: reuse the CopyCat version
+    await item.LoadVersionByName(session.ccVersion, 0);
+  } else {
+    const original = await item.GetCurrentVersion();
+    const names = (await item.GetVersionNameList(0)) || [];
+    let n = 1; while (names.includes(`CopyCat ${n}`)) n++;
+    const ccVersion = `CopyCat ${n}`;
+    if (!(await item.AddVersion(ccVersion, 0))) throw new Error('Aluth colour version ekak hadanna bari una.');
+    if (!(await item.LoadVersionByName(ccVersion, 0))) throw new Error('CopyCat version eka load karanna bari una.');
+    session = {
+      itemId: await item.GetUniqueId(), original, ccVersion,
+      width: +(await project.GetSetting('timelineResolutionWidth')) || 1920,
+      height: +(await project.GetSetting('timelineResolutionHeight')) || 1080,
+    };
+    log('session', session);
+  }
+  session.lutPath = null;
+  if (space !== 'rec709' && lutText) {
+    try {
+      fs.mkdirSync(LUT_DIR, { recursive: true });
+      const p = path.join(LUT_DIR, lutName.replace(/[^\w.\-]+/g, '_'));
+      fs.writeFileSync(p, lutText);
+      await project.RefreshLUTList();
+      session.lutPath = p;
+    } catch (e) {
+      throw new Error('Input LUT eka Resolve LUT folder ekata liyanna bari una (' + e.code + '). CopyCat installer eka aye run karanna.');
+    }
+  }
+  const graph = await graphOf(item);
+  await graph.ResetAllGrades();
+  const neutral = await applyNodes([{ label: 'INPUT', params: null }], 'CopyCat input');
+  return { frame: neutral, width: session.width, height: session.height };
+});
+
+handle('apply', async ({ nodes }) => {
+  if (!session) throw new Error('Session ekak na.');
+  return { frame: await applyNodes(nodes, 'CopyCat') };
+});
+
+handle('restore', async () => {
+  if (!session) return { restored: false };
+  const { item } = await ctx();
+  const o = session.original || {};
+  const ok = await item.LoadVersionByName(o.versionName || 'Version 1', o.versionType || 0);
+  const s = session; session = null;
+  return { restored: !!ok, version: o.versionName, ccVersion: s.ccVersion };
+});
+
+handle('finish', async () => { const s = session; session = null; return { ccVersion: s && s.ccVersion }; });
+handle('log', async () => logLines.join('\n'));
+handle('openUrl', async ({ url }) => { if (/^https:\/\//.test(url)) await shell.openExternal(url); return true; });
+
+// ---- window --------------------------------------------------------------------------
+let win;
+function createWindow() {
+  win = new BrowserWindow({
+    width: 440, height: 760, minWidth: 380, minHeight: 560, useContentSize: true,
+    title: 'CopyCat', backgroundColor: '#1d1e22', autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.loadFile(path.join(__dirname, 'app', 'index.html'));
+  win.on('close', () => app.quit());
+}
+
+app.whenReady().then(createWindow);
+app.on('window-all-closed', () => {
+  try { if (WI && WI.CleanUp) WI.CleanUp(); } catch (e) { /* ignore */ }
+  app.quit();
+});

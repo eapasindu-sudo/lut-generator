@@ -1,2 +1,4 @@
 node_modules/
 dist/
+resolve-plugin/node_modules/
+resolve-plugin/build/

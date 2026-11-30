@@ -6,6 +6,7 @@ name: Build Windows installer
 on:
   push:
     branches: [main]
+    paths-ignore: ['resolve-plugin/**', '.github/workflows/copycat.yml']
   workflow_dispatch:
 
 permissions:
