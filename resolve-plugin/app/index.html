@@ -26,9 +26,16 @@
       <span id="pgName" class="mute">Gallery → still → Export</span>
       <input type="file" id="pgFile" accept=".drx" hidden>
     </div>
-    <label for="pgNode">Match node</label>
+    <p class="hint">Oyage nodes walama values hadanawa — CST, LUTs, Glow, Grain, mixers wenas wenne na.</p>
+    <label for="pgExp">Exposure / white balance (Offset)</label>
+    <select id="pgExp" disabled></select>
+    <label for="pgCon">Contrast</label>
+    <select id="pgCon" disabled></select>
+    <label for="pgSat">Saturation</label>
+    <select id="pgSat" disabled></select>
+    <label class="check"><input type="checkbox" id="pgTrim" checked> Anthimata fine trim (CDL) ekak danna</label>
     <select id="pgNode" disabled><option>PowerGrade eka thoranna</option></select>
-    <p id="pgHint" class="hint">CopyCat eka me node eke Slope / Offset / Power / Saturation (CDL) witharak set karanawa. Anith nodes wenas wenne na.</p>
+    <p id="pgHint" class="hint"></p>
     <label for="lumaMatch">Brightness match <span id="lumaV" class="val">30</span></label>
     <input type="range" id="lumaMatch" min="0" max="100" step="1" value="30">
   </div>

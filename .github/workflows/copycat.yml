@@ -32,12 +32,12 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force build/plugin | Out-Null
-          Copy-Item main.js, preload.js, grade.js, manifest.xml, package.json -Destination build/plugin
+          Copy-Item main.js, preload.js, grade.js, pg-patch.js, manifest.xml, package.json -Destination build/plugin
           Copy-Item app, vendor, node_modules -Destination build/plugin -Recurse
           Get-ChildItem build/plugin -Recurse -File | Measure-Object -Sum Length | ForEach-Object { "files: $($_.Count)  bytes: $($_.Sum)" }
 
       - name: Check scripts load
-        run: node -e "require('./grade.js'); console.log('grade.js ok')"
+        run: node -e "require('./grade.js'); require('./pg-patch.js'); console.log('modules ok')"
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress

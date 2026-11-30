@@ -216,6 +216,40 @@ const Engine = (() => {
     return fitCDL(src, aim);
   }
 
-  return { makeIdeal, initialRecipe, refine, nodes, error, simulate, applyCDL, fitCDL, refineCDL };
+  // ================= PowerGrade node optimisation (Gauss-Newton on image statistics) =================
+  function zoneMask(img) {
+    const n = img.length / 3, L = new Float32Array(n);
+    for (let i = 0; i < n; i++) L[i] = luma(img[3 * i], img[3 * i + 1], img[3 * i + 2]);
+    const s = Array.from(L).sort((a, b) => a - b), q = [0.2, 0.45, 0.7, 0.9].map(t => s[Math.floor(t * (n - 1))]);
+    const m = new Uint8Array(n); for (let i = 0; i < n; i++) { let z = 0; while (z < 4 && L[i] > q[z]) z++; m[i] = z; }
+    return m;
+  }
+  function features(img, mask) {
+    const Z = 5, sum = new Float64Array(Z * 3), cnt = new Float64Array(Z); let ch = 0;
+    for (let i = 0, j = 0; i < img.length; i += 3, j++) {
+      const z = mask[j]; sum[3 * z] += img[i]; sum[3 * z + 1] += img[i + 1]; sum[3 * z + 2] += img[i + 2]; cnt[z]++;
+      if ((j & 7) === 0) ch += chroma(img[i], img[i + 1], img[i + 2]);
+    }
+    const f = []; for (let z = 0; z < Z; z++) for (let c = 0; c < 3; c++) f.push(cnt[z] ? sum[3 * z + c] / cnt[z] : 0);
+    f.push(3 * ch / Math.ceil(img.length / 24));
+    return f;
+  }
+  // solve (JᵀJ + λ diag) Δ = Jᵀ r ; J is m×n (array of rows)
+  function lmStep(J, r, lambda) {
+    const n = J[0].length, A = Array.from({ length: n }, () => new Float64Array(n + 1));
+    for (let a = 0; a < n; a++) {
+      for (let b = 0; b < n; b++) { let v = 0; for (let k = 0; k < J.length; k++) v += J[k][a] * J[k][b]; A[a][b] = v; }
+      let v = 0; for (let k = 0; k < J.length; k++) v += J[k][a] * r[k]; A[a][n] = v;
+      A[a][a] += lambda * (A[a][a] + 1e-6);
+    }
+    for (let c = 0; c < n; c++) {
+      let p = c; for (let k = c + 1; k < n; k++) if (Math.abs(A[k][c]) > Math.abs(A[p][c])) p = k;
+      [A[c], A[p]] = [A[p], A[c]]; if (Math.abs(A[c][c]) < 1e-12) continue;
+      for (let k = 0; k < n; k++) if (k !== c) { const t = A[k][c] / A[c][c]; for (let j = c; j <= n; j++) A[k][j] -= t * A[c][j]; }
+    }
+    return A.map((row, c) => Math.abs(row[c]) < 1e-12 ? 0 : row[n] / row[c]);
+  }
+
+  return { makeIdeal, initialRecipe, refine, nodes, error, simulate, applyCDL, fitCDL, refineCDL, zoneMask, features, lmStep };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;

@@ -27,8 +27,9 @@ Aluth version ekak awama panel eke uda "Update" button ekak penawa — click kar
 Oyage PowerGrade eka thiyagenama reference tone ekata galapanna:
 1. Gallery eke PowerGrade still eka right click → **Export** → `.drx` file eka.
 2. Panel eke **My PowerGrade** → **Choose .drx** → **Match node** (default: TRIM wage his node eka).
-3. **Create Grade** — CopyCat eka oyage PowerGrade eka wenas nokara apply karala, match node eke **CDL (Slope / Offset / Power / Saturation)** witharak set karanawa. Anith nodes (CST, LUTs, Glow, Grain, mixers) wenas wenne na.
-4. **Brightness match** eken reference eke brightness eka kochchara ganna oone da kiyala hadanna (default 30%, oyage exposure eka thiyagannawa).
+3. **Exposure / WB**, **Contrast**, **Saturation** walata oyage nodes thoranna (default: EXP, EXP, SAT).
+4. **Create Grade** — CopyCat eka oyage PowerGrade eke e nodes wala Offset R/G/B, Contrast, Saturation values Resolve eke render karamin optimise karanawa (Gauss-Newton), ita passe TRIM node eke fine CDL ekak danawa. Anith hama dewalakma (CST, LUTs, Glow, Grain, mixers, curves) byte-for-byte ehemamai.
+5. **Brightness match** eken reference eke brightness eka kochchara ganna oone da kiyala hadanna (default 30%, oyage exposure eka thiyagannawa).
 
 ## Node tree
 `INPUT (input LUT) → EXPOSURE → BALANCE → CONTRAST (Y curve) → COLOR (R/G/B curves) → SAT (saturation + Lum vs Sat) → HUE (Hue vs Sat, experimental) → SKIN → LOOK`

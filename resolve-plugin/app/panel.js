@@ -40,6 +40,16 @@ async function loadPg(name, text) {
     st.pg = { name, text }; st.pgNodes = nodes;
     try { localStorage.setItem('copycat.pg', JSON.stringify(st.pg)); } catch (e) {}
     $('pgName').textContent = `${name} · ${nodes.length} nodes`;
+    const fill = (id, need, re) => {
+      const el = $(id); el.innerHTML = ''; el.disabled = false;
+      const none = document.createElement('option'); none.value = ''; none.textContent = '— wenas karanna epa —'; el.append(none);
+      const cand = nodes.filter(n => !n.keyframed && need.every(k => n.prim[k]));
+      cand.forEach(n => { const o = document.createElement('option'); o.value = n.index; o.textContent = `${n.index}  ${n.label || '(no label)'}`; el.append(o); });
+      const d = cand.find(n => re.test(n.label)) || null; el.value = d ? d.index : '';
+    };
+    fill('pgExp', ['offset.r', 'offset.g', 'offset.b'], /^exp/i);
+    fill('pgCon', ['contrast.master'], /^exp|base|contrast/i);
+    fill('pgSat', ['saturation.primary'], /^sat/i);
     const sel = $('pgNode'); sel.innerHTML = ''; sel.disabled = false;
     const usable = nodes.filter(n => !n.mixer && !n.ofx.length);
     usable.forEach(n => { const o = document.createElement('option'); o.value = n.index; o.textContent = `${n.index}  ${n.label || '(no label)'}${n.hasPrimaries ? '  — has primaries' : ''}`; sel.append(o); });
@@ -52,10 +62,11 @@ async function loadPg(name, text) {
 function pgHint() {
   const n = st.pgNodes.find(x => String(x.index) === $('pgNode').value);
   $('pgHint').textContent = n && n.hasPrimaries
-    ? `"${n.label}" node eke primaries danatamath thiyenawa — CopyCat eka ewa CDL eken replace karanawa. His node ekak (TRIM wage) hondai.`
-    : 'CopyCat eka me node eke Slope / Offset / Power / Saturation (CDL) witharak set karanawa. Anith nodes wenas wenne na.';
+    ? `"${n.label}" node eke primaries danatamath thiyenawa — fine trim eka ewa CDL eken replace karanawa. His node ekak (TRIM wage) hondai.`
+    : 'Fine trim eka me node eke Slope / Offset / Power / Sat (CDL) witharak set karanawa.';
 }
 $('pgNode').addEventListener('change', pgHint);
+$('pgTrim').addEventListener('change', () => { $('pgNode').disabled = !$('pgTrim').checked; });
 
 const status = (t, err) => { $('status').textContent = t; $('status').classList.toggle('err', !!err); };
 
@@ -159,34 +170,88 @@ $('create').addEventListener('click', async () => {
 
 async function runPowerGrade() {
   try {
-    const node = st.pgNodes.find(x => String(x.index) === $('pgNode').value);
-    progress(8, 'Oyage PowerGrade eka aluth version ekakata apply karanawa…');
+    const byIdx = i => st.pgNodes.find(x => String(x.index) === String(i));
+    const expN = byIdx($('pgExp').value), conN = byIdx($('pgCon').value), satN = byIdx($('pgSat').value);
+    const trimN = $('pgTrim').checked ? byIdx($('pgNode').value) : null;
+    if (!expN && !conN && !satN && !trimN) throw new Error('Wenas karanna node ekak wath thoranna.');
+    progress(6, 'Oyage PowerGrade eka aluth version ekakata apply karanawa…');
     const prep = await api.prepare({ pgDrx: st.pg.text }); checkCancel();
-    const bmp0 = await bmpOf(prep.frame); const R0 = pixelsOf(bmp0, 480); const W = R0.w, H = R0.h;
-    progress(25, 'Reference eka analyse karanawa…');
+    const R0 = pixelsOf(await bmpOf(prep.frame), 420); const W = R0.w, H = R0.h;
+    progress(14, 'Reference eka analyse karanawa…');
     const refPx = concat(st.refs.map(r => pixelsOf(r.bmp, 360).px));
     const P = { strength: +$('strength').value / 100, luma: +$('lumaMatch').value / 100, color: 1, sat: 1, skin: $('skin').checked ? 0.75 : 0 };
     const ideal = Engine.makeIdeal(Core.buildStyle(R0.px, refPx), R0.px, P);
-    let cdl = Engine.fitCDL(R0.px, ideal), best = null;
-    const passes = Math.max(1, +$('passes').value);
-    for (let it = 0; it <= passes; it++) {
-      checkCancel();
-      progress(35 + 60 * it / (passes + 1), it ? `Refine pass ${it} / ${passes}…` : `"${node.label || node.index}" node ekata CDL eka set karanawa…`);
-      const res = await api.applyCDL({ nodeIndex: node.index, label: node.label, cdl });
-      const bmp = await bmpOf(res.frame); const R = pixelsOf(bmp, 0, W, H).px;
-      const err = Engine.error(R, ideal);
-      if (!best || err < best.err) best = { err, cdl: JSON.parse(JSON.stringify(cdl)), bmp, nodeIndex: res.nodeIndex };
-      if (it < passes) cdl = Engine.refineCDL(cdl, R0.px, ideal, R);
+    const mask = Engine.zoneMask(ideal), target = Engine.features(ideal, mask);
+
+    // ---- parameters living in the user's own nodes ----
+    const ctl = [];
+    if (expN) ['r', 'g', 'b'].forEach(c => ctl.push({ node: expN, name: 'offset.' + c, step: 0.012, lo: -0.15, hi: 0.15 }));
+    if (conN) ctl.push({ node: conN, name: 'contrast.master', step: 0.06, lo: -0.45, hi: 0.6 });
+    if (satN) ctl.push({ node: satN, name: 'saturation.primary', step: 0.06, lo: -0.6, hi: 0.8, rel: true });
+    const editsFor = th => {
+      const m = new Map();
+      ctl.forEach((c, k) => {
+        const p = c.node.prim[c.name]; const v = c.rel ? p.value * (1 + th[k]) : p.value + th[k];
+        if (!m.has(c.node.id)) m.set(c.node.id, {}); m.get(c.node.id)[p.id] = v;
+      });
+      return [...m].map(([nodeId, values]) => ({ nodeId, values }));
+    };
+    let renders = 0; const maxRenders = ctl.length ? (ctl.length + 2) * 2 + 1 : 0;
+    const render = async (th, label) => {
+      checkCancel(); renders++;
+      progress(18 + 52 * Math.min(1, renders / Math.max(1, maxRenders)), label);
+      const res = await api.applyPatched({ pgDrx: st.pg.text, edits: editsFor(th) });
+      return pixelsOf(await bmpOf(res.frame), 0, W, H).px;
+    };
+    let th = ctl.map(() => 0), cur = R0.px, curErr = Engine.error(cur, ideal), lambda = 0.05;
+    const startErr = curErr;
+    for (let it = 0; it < 2 && ctl.length; it++) {
+      const f0 = Engine.features(cur, mask), r = target.map((t, i) => t - f0[i]);
+      const cols = [];
+      for (let k = 0; k < ctl.length; k++) {
+        const t2 = th.slice(); t2[k] += ctl[k].step;
+        const fk = Engine.features(await render(t2, `Pass ${it + 1}: ${ctl[k].node.label} · ${ctl[k].name}`), mask);
+        cols.push(fk.map((v, i) => (v - f0[i]) / ctl[k].step));
+      }
+      const J = target.map((_, i) => cols.map(c => c[i]));
+      for (let tries = 0; tries < 2; tries++) {
+        const d = Engine.lmStep(J, r, lambda);
+        const t3 = th.map((v, k) => Math.min(ctl[k].hi, Math.max(ctl[k].lo, v + d[k])));
+        const R = await render(t3, `Pass ${it + 1}: values apply karanawa…`);
+        const e = Engine.error(R, ideal);
+        if (e < curErr) { th = t3; cur = R; curErr = e; lambda *= 0.5; break; }
+        lambda *= 4;
+      }
     }
-    if (best.cdl !== cdl) await api.applyCDL({ nodeIndex: best.nodeIndex, label: node.label, cdl: best.cdl });
+    // make sure the best node values are what is applied in Resolve
+    if (ctl.length) await render(th, 'Hondama node values apply karanawa…');
+
+    // ---- optional fine CDL on the trim node ----
+    let cdlBest = null;
+    if (trimN) {
+      let cdl = Engine.fitCDL(cur, ideal);
+      const passes = Math.max(1, +$('passes').value);
+      for (let it = 0; it <= passes; it++) {
+        checkCancel();
+        progress(72 + 25 * it / (passes + 1), `Fine trim (${trimN.label || trimN.index}) pass ${it + 1}…`);
+        const res = await api.applyCDL({ nodeIndex: trimN.index, label: trimN.label, cdl });
+        const R = pixelsOf(await bmpOf(res.frame), 0, W, H).px, e = Engine.error(R, ideal);
+        if (!cdlBest || e < cdlBest.err) cdlBest = { err: e, cdl: JSON.parse(JSON.stringify(cdl)), nodeIndex: res.nodeIndex, R };
+        if (it < passes) cdl = Engine.refineCDL(cdl, cur, ideal, R);
+      }
+      await api.applyCDL({ nodeIndex: cdlBest.nodeIndex, label: trimN.label, cdl: cdlBest.cdl });
+      if (cdlBest.err < curErr) { curErr = cdlBest.err; cur = cdlBest.R; }
+    }
     progress(100, 'Iwarai');
     st.graded = true; $('restore').disabled = false;
     $('result').hidden = false; $('imgRef').src = st.refs[0].url;
-    const c = document.createElement('canvas'); c.width = best.bmp.width; c.height = best.bmp.height; c.getContext('2d').drawImage(best.bmp, 0, 0);
-    $('imgOut').src = c.toDataURL('image/jpeg', 0.85);
-    const f = a => a.map(x => x.toFixed(3)).join(' ');
-    $('summary').textContent = `"${node.label || 'node ' + best.nodeIndex}" (node ${best.nodeIndex}) — Slope ${f(best.cdl.slope)} · Offset ${f(best.cdl.offset)} · Power ${f(best.cdl.power)} · Sat ${best.cdl.sat.toFixed(3)}. Oyage PowerGrade eke anith nodes wenas une na.`;
-    status(`PowerGrade match eka iwarai. Match error ${best.err.toFixed(1)} / 255.`);
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); const id = x.createImageData(W, H);
+    for (let i = 0, j = 0; i < id.data.length; i += 4) { id.data[i] = cur[j++] * 255; id.data[i + 1] = cur[j++] * 255; id.data[i + 2] = cur[j++] * 255; id.data[i + 3] = 255; }
+    x.putImageData(id, 0, 0); $('imgOut').src = c.toDataURL('image/jpeg', 0.85);
+    const parts = ctl.map((cc, k) => { const p = cc.node.prim[cc.name]; const v = cc.rel ? p.value * (1 + th[k]) : p.value + th[k]; return `${cc.node.label}.${cc.name} ${p.value.toFixed(3)}→${v.toFixed(3)}`; });
+    if (cdlBest) { const f = a => a.map(v => v.toFixed(3)).join(' '); parts.push(`${trimN.label} CDL slope ${f(cdlBest.cdl.slope)} · power ${f(cdlBest.cdl.power)} · sat ${cdlBest.cdl.sat.toFixed(3)}`); }
+    $('summary').textContent = parts.join(' · ') + '. Anith nodes wenas une na.';
+    status(`PowerGrade match eka iwarai. Error ${startErr.toFixed(1)} → ${curErr.toFixed(1)} / 255 (${renders + (cdlBest ? +$('passes').value + 2 : 0)} renders).`);
   } catch (e) {
     if (e.message === '__cancel__') { try { await api.restore(); } catch (_) {} st.graded = false; $('restore').disabled = true; status('Cancel una. Original grade eka restore kala.'); }
     else status(e.message, true);

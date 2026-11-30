@@ -6,6 +6,7 @@ const os = require('os');
 const https = require('https');
 const { buildDRX } = require('./grade.js');
 const drxParser = require('./vendor/drx-codec/drx-parser.js');
+const { patchDRX } = require('./pg-patch.js');
 
 const PLUGIN_ID = 'com.eapasindu.copycat';
 const VERSION = require('./package.json').version;
@@ -191,9 +192,27 @@ handle('pgNodes', async ({ drxText }) => {
     const indeg = {}; (r.connections || []).forEach(c => { indeg[c.to] = (indeg[c.to] || 0) + 1; });
     return r.nodes.slice().sort((a, b) => a.index - b.index).map(n => {
       const ps = (n.correctors || []).flatMap(c => c.parameters || []).filter(p => typeof p.value === 'number' && /^(lift|gamma|gain|offset|contrast|saturation|highlights|shadows|temperature|tint)\b/.test(p.name || ''));
-      return { index: n.index, label: String(n.label || ''), hasPrimaries: ps.length > 0, mixer: (indeg[n.id] || 0) > 1, ofx: (n.ofxTools || []).map(o => String(o.pluginId || '').split('.').pop()) };
+      const prim = {};
+      (n.correctors || []).filter(c => c.type === 1).forEach(c => (c.parameters || []).forEach(p => { if (typeof p.value === 'number' && p.name) prim[p.name] = { id: String(p.id), value: p.value }; }));
+      const keyframed = (n.correctors || []).some(c => c.type === 1 && c.keyframed);
+      return { id: n.id, index: n.index, label: String(n.label || ''), hasPrimaries: ps.length > 0, prim, keyframed, mixer: (indeg[n.id] || 0) > 1, ofx: (n.ofxTools || []).map(o => String(o.pluginId || '').split('.').pop()) };
     });
   } finally { fs.unlink(file, () => {}); }
+});
+
+// apply the user's PowerGrade with some Primary values changed (everything else byte-exact)
+handle('applyPatched', async ({ pgDrx, edits }) => {
+  if (!session) throw new Error('Session ekak na.');
+  const { project, item } = await ctx();
+  const xml = patchDRX(pgDrx, edits);
+  fs.mkdirSync(TMP, { recursive: true });
+  const file = path.join(TMP, `powergrade-patched-${Date.now()}.drx`);
+  fs.writeFileSync(file, xml);
+  const graph = await graphOf(item);
+  const ok = await graph.ApplyGradeFromDRX(file, 0);
+  fs.unlink(file, () => {});
+  if (!ok) throw new Error('Resolve eka wenas karapu PowerGrade eka apply kale na.');
+  return { frame: await exportFrame(project, 'patched') };
 });
 
 // set an ASC CDL on one node of the current grade, then export the rendered frame
