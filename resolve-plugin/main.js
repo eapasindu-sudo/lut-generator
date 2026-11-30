@@ -78,7 +78,7 @@ async function graphOf(item) {
   return g;
 }
 
-async function applyNodes(nodes, label) {
+async function applyNodes(nodes, label, quiet) {
   const { project, item } = await ctx();
   const drx = await buildDRX(nodes, { label, width: session.width, height: session.height });
   fs.mkdirSync(TMP, { recursive: true });
@@ -92,6 +92,7 @@ async function applyNodes(nodes, label) {
     const lutOk = await graph.SetLUT(1, session.lutPath);
     if (!lutOk) log('SetLUT failed', session.lutPath);
   }
+  if (quiet) return null;
   return exportFrame(project, 'graded');
 }
 
@@ -153,6 +154,13 @@ handle('prepare', async ({ space, lutText, lutName }) => {
 handle('apply', async ({ nodes }) => {
   if (!session) throw new Error('Session ekak na.');
   return { frame: await applyNodes(nodes, 'CopyCat') };
+});
+
+// live build: grow the node tree one node at a time so it can be watched in the node editor
+handle('applyQuiet', async ({ nodes }) => {
+  if (!session) throw new Error('Session ekak na.');
+  await applyNodes(nodes, 'CopyCat', true);
+  return true;
 });
 
 handle('restore', async () => {

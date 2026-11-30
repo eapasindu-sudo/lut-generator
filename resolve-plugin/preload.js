@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('resolveApi', {
   status: () => call('status'),
   prepare: arg => call('prepare', arg),
   apply: nodes => call('apply', { nodes }),
+  applyQuiet: nodes => call('applyQuiet', { nodes }),
   restore: () => call('restore'),
   finish: () => call('finish'),
   log: () => call('log'),

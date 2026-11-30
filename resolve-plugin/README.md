@@ -16,7 +16,8 @@ Reference image ekak (screenshot ekak unath kamak na) dammama, eke grade eka Res
    - clip ekata aluth **local version** ekak ("CopyCat N") hadanawa — oyage original grade eka wenas wenne na;
    - frame eka analyse karala node tree eka apply karanawa;
    - Resolve render karapu frame eka target ekka compare karala passes 3k values hadanawa.
-5. **Restore original** → kalin version ekata yanawa.
+5. "Show node tree building live" on nam, Resolve node editor eke nodes ekin eka hadena hati penawa, refine passes walin values live wenas wenawa.
+6. **Restore original** → kalin version ekata yanawa.
 
 ## Node tree
 `INPUT (input LUT) → EXPOSURE → BALANCE → CONTRAST (Y curve) → COLOR (R/G/B curves) → SAT (saturation + Lum vs Sat) → HUE (Hue vs Sat, experimental) → SKIN → LOOK`

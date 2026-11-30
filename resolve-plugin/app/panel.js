@@ -7,15 +7,15 @@ const SPACE_NAMES = { slog3: 'SLog3_SGamut3Cine', cineon: 'Cineon709' };
 // ---------- settings ----------
 let saved = {}; try { saved = JSON.parse(localStorage.getItem('copycat') || '{}'); } catch (e) {}
 ['space', 'exp', 'strength', 'passes'].forEach(k => { if (saved[k] != null) $(k).value = saved[k]; });
-['skin', 'hue'].forEach(k => { if (saved[k] != null) $(k).checked = saved[k]; });
-function persist() { try { localStorage.setItem('copycat', JSON.stringify({ space: $('space').value, exp: $('exp').value, strength: $('strength').value, passes: $('passes').value, skin: $('skin').checked, hue: $('hue').checked })); } catch (e) {} }
+['skin', 'hue', 'live'].forEach(k => { if (saved[k] != null) $(k).checked = saved[k]; });
+function persist() { try { localStorage.setItem('copycat', JSON.stringify({ space: $('space').value, exp: $('exp').value, strength: $('strength').value, passes: $('passes').value, skin: $('skin').checked, hue: $('hue').checked, live: $('live').checked })); } catch (e) {} }
 function syncLabels() {
   $('expRow').hidden = $('space').value === 'rec709';
   $('expV').textContent = (+$('exp').value).toFixed(1);
   $('strV').textContent = $('strength').value;
   $('passV').textContent = $('passes').value;
 }
-['space', 'exp', 'strength', 'passes', 'skin', 'hue'].forEach(id => $(id).addEventListener('input', () => { syncLabels(); persist(); }));
+['space', 'exp', 'strength', 'passes', 'skin', 'hue', 'live'].forEach(id => $(id).addEventListener('input', () => { syncLabels(); persist(); }));
 syncLabels();
 
 const status = (t, err) => { $('status').textContent = t; $('status').classList.toggle('err', !!err); };
@@ -80,10 +80,20 @@ $('create').addEventListener('click', async () => {
     const opts = { hueBands: $('hue').checked };
     let recipe = Engine.initialRecipe(N.px, ideal, opts);
     const passes = +$('passes').value;
+    if ($('live').checked) {
+      // grow the tree node by node in Resolve's node editor (INPUT is already there)
+      const full = Engine.nodes(recipe, opts);
+      for (let k = 2; k < full.length; k++) {
+        checkCancel();
+        progress(24 + 6 * k / full.length, `Node ${k} / ${full.length}: ${full[k - 1].label}`);
+        await api.applyQuiet(full.slice(0, k));
+        await new Promise(r => setTimeout(r, 320));
+      }
+    }
     let best = null, lastFrame = null;
     for (let it = 0; it <= passes; it++) {
       checkCancel();
-      progress(30 + 65 * it / (passes + 1), it ? `Refine pass ${it} / ${passes}…` : 'Node tree eka Resolve ekata apply karanawa…');
+      progress(30 + 65 * it / (passes + 1), it ? `Refine pass ${it} / ${passes} — values update wenawa…` : 'Full node tree eka apply karanawa…');
       const res = await api.apply(Engine.nodes(recipe, opts));
       const bmp = await bmpOf(res.frame);
       const R = pixelsOf(bmp, 0, W, H).px;
