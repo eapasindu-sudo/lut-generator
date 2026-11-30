@@ -1,22 +1,61 @@
 {
 const $ = id => document.getElementById(id);
 const api = window.resolveApi;
-const st = { refs: [], busy: false, cancel: false, graded: false };
+const st = { refs: [], busy: false, cancel: false, graded: false, mode: 'tree', pg: null, pgNodes: [] };
 const SPACE_NAMES = { slog3: 'SLog3_SGamut3Cine', cineon: 'Cineon709' };
 
 // ---------- settings ----------
 let saved = {}; try { saved = JSON.parse(localStorage.getItem('copycat') || '{}'); } catch (e) {}
-['space', 'exp', 'strength', 'passes'].forEach(k => { if (saved[k] != null) $(k).value = saved[k]; });
+['space', 'exp', 'strength', 'passes', 'lumaMatch'].forEach(k => { if (saved[k] != null) $(k).value = saved[k]; });
 ['skin', 'hue', 'live'].forEach(k => { if (saved[k] != null) $(k).checked = saved[k]; });
-function persist() { try { localStorage.setItem('copycat', JSON.stringify({ space: $('space').value, exp: $('exp').value, strength: $('strength').value, passes: $('passes').value, skin: $('skin').checked, hue: $('hue').checked, live: $('live').checked })); } catch (e) {} }
+function persist() { try { localStorage.setItem('copycat', JSON.stringify({ space: $('space').value, exp: $('exp').value, strength: $('strength').value, passes: $('passes').value, lumaMatch: $('lumaMatch').value, mode: st.mode, skin: $('skin').checked, hue: $('hue').checked, live: $('live').checked })); } catch (e) {} }
 function syncLabels() {
   $('expRow').hidden = $('space').value === 'rec709';
   $('expV').textContent = (+$('exp').value).toFixed(1);
   $('strV').textContent = $('strength').value;
   $('passV').textContent = $('passes').value;
+  $('lumaV').textContent = $('lumaMatch').value;
 }
-['space', 'exp', 'strength', 'passes', 'skin', 'hue', 'live'].forEach(id => $(id).addEventListener('input', () => { syncLabels(); persist(); }));
+['space', 'exp', 'strength', 'passes', 'lumaMatch', 'skin', 'hue', 'live'].forEach(id => $(id).addEventListener('input', () => { syncLabels(); persist(); }));
 syncLabels();
+
+// ---------- mode ----------
+function setMode(m) {
+  st.mode = m; document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m));
+  $('pgBox').hidden = m !== 'pg'; $('treeBox').hidden = m === 'pg'; $('treeOpts').hidden = m === 'pg';
+  persist(); updateCreate();
+}
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+function updateCreate() { $('create').disabled = st.busy || !st.refs.length || (st.mode === 'pg' && !st.pg); }
+
+// ---------- PowerGrade ----------
+$('pickPg').addEventListener('click', () => $('pgFile').click());
+$('pgFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  await loadPg(f.name, await f.text());
+});
+async function loadPg(name, text) {
+  try {
+    const nodes = await api.pgNodes(text);
+    st.pg = { name, text }; st.pgNodes = nodes;
+    try { localStorage.setItem('copycat.pg', JSON.stringify(st.pg)); } catch (e) {}
+    $('pgName').textContent = `${name} · ${nodes.length} nodes`;
+    const sel = $('pgNode'); sel.innerHTML = ''; sel.disabled = false;
+    const usable = nodes.filter(n => !n.mixer && !n.ofx.length);
+    usable.forEach(n => { const o = document.createElement('option'); o.value = n.index; o.textContent = `${n.index}  ${n.label || '(no label)'}${n.hasPrimaries ? '  — has primaries' : ''}`; sel.append(o); });
+    const pick = usable.find(n => /trim/i.test(n.label)) || usable.slice().reverse().find(n => !n.hasPrimaries) || usable[usable.length - 1];
+    if (pick) sel.value = pick.index;
+    pgHint();
+  } catch (err) { st.pg = null; status('PowerGrade eka kiyawanna bari una: ' + err.message, true); }
+  updateCreate();
+}
+function pgHint() {
+  const n = st.pgNodes.find(x => String(x.index) === $('pgNode').value);
+  $('pgHint').textContent = n && n.hasPrimaries
+    ? `"${n.label}" node eke primaries danatamath thiyenawa — CopyCat eka ewa CDL eken replace karanawa. His node ekak (TRIM wage) hondai.`
+    : 'CopyCat eka me node eke Slope / Offset / Power / Saturation (CDL) witharak set karanawa. Anith nodes wenas wenne na.';
+}
+$('pgNode').addEventListener('change', pgHint);
 
 const status = (t, err) => { $('status').textContent = t; $('status').classList.toggle('err', !!err); };
 
@@ -36,7 +75,7 @@ function drawRefs() {
     d.append(im, b); $('refThumbs').append(d);
   });
   $('refName').textContent = st.refs.length ? (st.refs.length === 1 ? st.refs[0].name : st.refs.length + ' references') : 'JPEG or PNG';
-  $('create').disabled = !st.refs.length || st.busy;
+  updateCreate();
   if (st.refs.length && !st.busy) status('Ready. Playhead eka clip eka uda thiyala Create Grade karanna.');
 }
 
@@ -61,6 +100,7 @@ $('create').addEventListener('click', async () => {
   if (st.busy || !st.refs.length) return;
   st.busy = true; st.cancel = false; $('create').disabled = true; $('overlay').hidden = false; progress(2, 'Resolve ekata connect wenawa…');
   const space = $('space').value, exp = +$('exp').value;
+  if (st.mode === 'pg') { await runPowerGrade(); return; }
   try {
     let lutText = null, lutName = null;
     if (space !== 'rec709') {
@@ -113,9 +153,45 @@ $('create').addEventListener('click', async () => {
       st.graded = false; $('restore').disabled = true; status('Cancel una. Original grade eka restore kala.');
     } else status(e.message, true);
   } finally {
-    st.busy = false; $('overlay').hidden = true; $('create').disabled = !st.refs.length;
+    st.busy = false; $('overlay').hidden = true; updateCreate();
   }
 });
+
+async function runPowerGrade() {
+  try {
+    const node = st.pgNodes.find(x => String(x.index) === $('pgNode').value);
+    progress(8, 'Oyage PowerGrade eka aluth version ekakata apply karanawa…');
+    const prep = await api.prepare({ pgDrx: st.pg.text }); checkCancel();
+    const bmp0 = await bmpOf(prep.frame); const R0 = pixelsOf(bmp0, 480); const W = R0.w, H = R0.h;
+    progress(25, 'Reference eka analyse karanawa…');
+    const refPx = concat(st.refs.map(r => pixelsOf(r.bmp, 360).px));
+    const P = { strength: +$('strength').value / 100, luma: +$('lumaMatch').value / 100, color: 1, sat: 1, skin: $('skin').checked ? 0.75 : 0 };
+    const ideal = Engine.makeIdeal(Core.buildStyle(R0.px, refPx), R0.px, P);
+    let cdl = Engine.fitCDL(R0.px, ideal), best = null;
+    const passes = Math.max(1, +$('passes').value);
+    for (let it = 0; it <= passes; it++) {
+      checkCancel();
+      progress(35 + 60 * it / (passes + 1), it ? `Refine pass ${it} / ${passes}…` : `"${node.label || node.index}" node ekata CDL eka set karanawa…`);
+      const res = await api.applyCDL({ nodeIndex: node.index, label: node.label, cdl });
+      const bmp = await bmpOf(res.frame); const R = pixelsOf(bmp, 0, W, H).px;
+      const err = Engine.error(R, ideal);
+      if (!best || err < best.err) best = { err, cdl: JSON.parse(JSON.stringify(cdl)), bmp, nodeIndex: res.nodeIndex };
+      if (it < passes) cdl = Engine.refineCDL(cdl, R0.px, ideal, R);
+    }
+    if (best.cdl !== cdl) await api.applyCDL({ nodeIndex: best.nodeIndex, label: node.label, cdl: best.cdl });
+    progress(100, 'Iwarai');
+    st.graded = true; $('restore').disabled = false;
+    $('result').hidden = false; $('imgRef').src = st.refs[0].url;
+    const c = document.createElement('canvas'); c.width = best.bmp.width; c.height = best.bmp.height; c.getContext('2d').drawImage(best.bmp, 0, 0);
+    $('imgOut').src = c.toDataURL('image/jpeg', 0.85);
+    const f = a => a.map(x => x.toFixed(3)).join(' ');
+    $('summary').textContent = `"${node.label || 'node ' + best.nodeIndex}" (node ${best.nodeIndex}) — Slope ${f(best.cdl.slope)} · Offset ${f(best.cdl.offset)} · Power ${f(best.cdl.power)} · Sat ${best.cdl.sat.toFixed(3)}. Oyage PowerGrade eke anith nodes wenas une na.`;
+    status(`PowerGrade match eka iwarai. Match error ${best.err.toFixed(1)} / 255.`);
+  } catch (e) {
+    if (e.message === '__cancel__') { try { await api.restore(); } catch (_) {} st.graded = false; $('restore').disabled = true; status('Cancel una. Original grade eka restore kala.'); }
+    else status(e.message, true);
+  } finally { st.busy = false; $('overlay').hidden = true; updateCreate(); }
+}
 
 function showResult(best, neutral, ideal) {
   $('result').hidden = false; $('imgRef').src = st.refs[0].url;
@@ -151,6 +227,8 @@ $('updBtn').addEventListener('click', async () => {
   catch (e) { $('updText').textContent = 'Update eka fail una: ' + e.message; b.disabled = false; }
 });
 setTimeout(checkUpdate, 2500);
+setMode(saved.mode === 'pg' ? 'pg' : 'tree');
+try { const pg = JSON.parse(localStorage.getItem('copycat.pg') || 'null'); if (pg && pg.text) setTimeout(() => loadPg(pg.name, pg.text), 300); } catch (e) {}
 
 poll(); setInterval(() => { if (!st.busy) poll(); }, 4000);
 }

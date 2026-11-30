@@ -15,6 +15,23 @@
 
 <div id="update" class="update" hidden><span id="updText"></span><button id="updBtn">Update</button></div>
 <section>
+  <div class="tabs" role="group" aria-label="Mode">
+    <button data-mode="tree" aria-pressed="true">New node tree</button>
+    <button data-mode="pg" aria-pressed="false">My PowerGrade</button>
+  </div>
+  <div id="pgBox" hidden>
+    <label>PowerGrade (.drx)</label>
+    <div class="pick">
+      <button id="pickPg" class="ghost">Choose .drx</button>
+      <span id="pgName" class="mute">Gallery → still → Export</span>
+      <input type="file" id="pgFile" accept=".drx" hidden>
+    </div>
+    <label for="pgNode">Match node</label>
+    <select id="pgNode" disabled><option>PowerGrade eka thoranna</option></select>
+    <p id="pgHint" class="hint">CopyCat eka me node eke Slope / Offset / Power / Saturation (CDL) witharak set karanawa. Anith nodes wenas wenne na.</p>
+    <label for="lumaMatch">Brightness match <span id="lumaV" class="val">30</span></label>
+    <input type="range" id="lumaMatch" min="0" max="100" step="1" value="30">
+  </div>
   <label>Reference</label>
   <div class="pick">
     <button id="pickRef" class="ghost">Choose reference</button>
@@ -23,6 +40,7 @@
   </div>
   <div id="refThumbs" class="thumbs"></div>
 
+  <div id="treeBox">
   <label for="space">Input colour space</label>
   <select id="space">
     <option value="rec709">Rec.709 (already converted)</option>
@@ -35,12 +53,15 @@
     <p class="hint">+1 over shoot kala nam −1 danna.</p>
   </div>
 
+  </div>
   <label for="strength">Match strength <span id="strV" class="val">95</span></label>
   <input type="range" id="strength" min="0" max="120" step="1" value="95">
 
   <label class="check"><input type="checkbox" id="skin" checked> Protect skin tones</label>
+  <div id="treeOpts">
   <label class="check"><input type="checkbox" id="live" checked> Show node tree building live</label>
   <label class="check"><input type="checkbox" id="hue"> Hue-wise saturation (greens / sky) <span class="exp">experimental</span></label>
+  </div>
   <label for="passes">Refine passes <span id="passV" class="val">3</span></label>
   <input type="range" id="passes" min="0" max="4" step="1" value="3">
 

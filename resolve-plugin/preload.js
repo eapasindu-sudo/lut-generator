@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('resolveApi', {
   prepare: arg => call('prepare', arg),
   apply: nodes => call('apply', { nodes }),
   applyQuiet: nodes => call('applyQuiet', { nodes }),
+  pgNodes: drxText => call('pgNodes', { drxText }),
+  applyCDL: arg => call('applyCDL', arg),
   restore: () => call('restore'),
   finish: () => call('finish'),
   log: () => call('log'),

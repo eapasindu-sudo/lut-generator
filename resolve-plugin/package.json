@@ -1,7 +1,7 @@
 {
   "name": "copycat-resolve",
   "productName": "CopyCat",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "DaVinci Resolve Workflow Integration: copy a reference grade into an editable node tree",
   "main": "main.js",
   "author": "eapasindu-sudo",

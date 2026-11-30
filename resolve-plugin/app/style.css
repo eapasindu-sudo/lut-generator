@@ -45,3 +45,6 @@ footer{margin-top:auto;padding:8px 18px;border-top:1px solid var(--line);display
 @media(prefers-reduced-motion:reduce){#barFill{transition:none}}
 .update{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:10px 18px 0;padding:8px 10px 8px 12px;border-radius:8px;background:#163d39;color:#d9fbf6;font-size:12.5px}
 .update button{margin:0;min-height:30px;padding:5px 12px;border:0;border-radius:6px;background:var(--acc);color:#0a1f1c}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#17181b;padding:4px;border-radius:8px;margin-bottom:4px}
+.tabs button{margin:0;border:0;background:none;color:var(--mute);min-height:34px;padding:6px}
+.tabs button[aria-pressed=true]{background:var(--panel);color:var(--ink)}

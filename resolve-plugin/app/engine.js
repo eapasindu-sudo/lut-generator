@@ -168,6 +168,54 @@ const Engine = (() => {
     return out;
   }
 
-  return { makeIdeal, initialRecipe, refine, nodes, error, simulate };
+    // ================= PowerGrade mode: ASC CDL on one node at the end of the user's tree =================
+  // out = clamp(in*slope + offset) ^ power, then saturation around Rec.709 luma (ASC CDL).
+  function applyCDL(px, c) {
+    const o = new Float32Array(px.length);
+    for (let i = 0; i < px.length; i += 3) {
+      const v = [0, 1, 2].map(k => Math.pow(clamp(px[i + k] * c.slope[k] + c.offset[k], 0, 1), c.power[k]));
+      const L = luma(v[0], v[1], v[2]);
+      for (let k = 0; k < 3; k++) o[i + k] = clamp(L + (v[k] - L) * c.sat, 0, 1);
+    }
+    return o;
+  }
+  // fit slope/offset/power per channel on near-neutral pixels, saturation on all pixels
+  function fitCDL(src, target) {
+    const BINS = 24, cdl = { slope: [1, 1, 1], offset: [0, 0, 0], power: [1, 1, 1], sat: 1 };
+    for (let k = 0; k < 3; k++) {
+      const sx = new Float64Array(BINS), sy = new Float64Array(BINS), n = new Float64Array(BINS);
+      for (let i = 0; i < src.length; i += 3) {
+        const c = Math.max(src[i], src[i + 1], src[i + 2]) - Math.min(src[i], src[i + 1], src[i + 2]);
+        const w = c < 0.08 ? 1 : c < 0.2 ? 0.25 : 0.05;
+        const b = Math.min(BINS - 1, Math.floor(src[i + k] * BINS));
+        sx[b] += w * src[i + k]; sy[b] += w * target[i + k]; n[b] += w;
+      }
+      const pts = []; for (let b = 0; b < BINS; b++) if (n[b] > 3) pts.push([sx[b] / n[b], sy[b] / n[b], Math.sqrt(n[b])]);
+      if (pts.length < 3) continue;
+      let best = null;
+      for (let p = 0.45; p <= 2.0001; p += 0.01) {
+        // linear least squares of y^(1/p) = s*x + o
+        let W = 0, X = 0, Y = 0, XX = 0, XY = 0;
+        for (const [x, y, w] of pts) { const t = Math.pow(Math.max(y, 1e-5), 1 / p); W += w; X += w * x; Y += w * t; XX += w * x * x; XY += w * x * t; }
+        const den = W * XX - X * X; if (Math.abs(den) < 1e-12) continue;
+        const s = clamp((W * XY - X * Y) / den, 0.3, 3), o = clamp((Y - s * X) / W, -0.3, 0.3);
+        let e = 0; for (const [x, y, w] of pts) e += w * (Math.pow(clamp(s * x + o, 0, 1), p) - y) ** 2;
+        if (!best || e < best.e) best = { e, s, o, p };
+      }
+      if (best) { cdl.slope[k] = best.s; cdl.offset[k] = best.o; cdl.power[k] = best.p; }
+    }
+    const t = applyCDL(src, { ...cdl, sat: 1 });
+    const cT = chromaByZone(t, t).global, cI = chromaByZone(t, target).global;
+    cdl.sat = clamp(cI / Math.max(cT, 1e-4), 0.3, 2);
+    return cdl;
+  }
+  // after Resolve rendered `rendered` with `cdl`, aim the model at target + (model - rendered)
+  function refineCDL(cdl, src, target, rendered) {
+    const model = applyCDL(src, cdl), aim = new Float32Array(target.length);
+    for (let i = 0; i < aim.length; i++) aim[i] = clamp(target[i] + 0.85 * (model[i] - rendered[i]), 0, 1);
+    return fitCDL(src, aim);
+  }
+
+  return { makeIdeal, initialRecipe, refine, nodes, error, simulate, applyCDL, fitCDL, refineCDL };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;

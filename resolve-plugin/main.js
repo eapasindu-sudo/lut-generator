@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const https = require('https');
 const { buildDRX } = require('./grade.js');
+const drxParser = require('./vendor/drx-codec/drx-parser.js');
 
 const PLUGIN_ID = 'com.eapasindu.copycat';
 const VERSION = require('./package.json').version;
@@ -114,7 +115,7 @@ handle('status', async () => {
 });
 
 // Start: new local version (original kept), neutral node tree + input LUT, export neutral frame
-handle('prepare', async ({ space, lutText, lutName }) => {
+handle('prepare', async ({ space, lutText, lutName, pgDrx }) => {
   const { r, project, item } = await ctx();
   if ((await r.GetCurrentPage()) !== 'color') { await r.OpenPage('color'); await wait(600); }
   if (session && session.itemId === (await item.GetUniqueId())) {
@@ -135,6 +136,22 @@ handle('prepare', async ({ space, lutText, lutName }) => {
     log('session', session);
   }
   session.lutPath = null;
+  if (pgDrx) {
+    // the user's own PowerGrade, applied exactly as Resolve exported it
+    const graph = await graphOf(item);
+    await graph.ResetAllGrades();
+    fs.mkdirSync(TMP, { recursive: true });
+    const file = path.join(TMP, `powergrade-${Date.now()}.drx`);
+    fs.writeFileSync(file, pgDrx);
+    const ok = await graph.ApplyGradeFromDRX(file, 0);
+    fs.unlink(file, () => {});
+    if (!ok) throw new Error('Resolve eka oyage PowerGrade (.drx) eka apply kale na.');
+    const labels = [];
+    const n = await graph.GetNumNodes();
+    for (let i = 1; i <= n; i++) labels.push({ index: i, label: (await graph.GetNodeLabel(i)) || '' });
+    session.pgLabels = labels;
+    return { frame: await exportFrame(project, 'powergrade'), width: session.width, height: session.height, labels };
+  }
   if (space !== 'rec709' && lutText) {
     try {
       fs.mkdirSync(LUT_DIR, { recursive: true });
@@ -162,6 +179,38 @@ handle('applyQuiet', async ({ nodes }) => {
   if (!session) throw new Error('Session ekak na.');
   await applyNodes(nodes, 'CopyCat', true);
   return true;
+});
+
+// list the nodes of a PowerGrade .drx so the panel can offer a match node
+handle('pgNodes', async ({ drxText }) => {
+  fs.mkdirSync(TMP, { recursive: true });
+  const file = path.join(TMP, `pg-parse-${Date.now()}.drx`);
+  fs.writeFileSync(file, drxText);
+  try {
+    const r = await drxParser.parseDRX(file);
+    const indeg = {}; (r.connections || []).forEach(c => { indeg[c.to] = (indeg[c.to] || 0) + 1; });
+    return r.nodes.slice().sort((a, b) => a.index - b.index).map(n => {
+      const ps = (n.correctors || []).flatMap(c => c.parameters || []).filter(p => typeof p.value === 'number' && /^(lift|gamma|gain|offset|contrast|saturation|highlights|shadows|temperature|tint)\b/.test(p.name || ''));
+      return { index: n.index, label: String(n.label || ''), hasPrimaries: ps.length > 0, mixer: (indeg[n.id] || 0) > 1, ofx: (n.ofxTools || []).map(o => String(o.pluginId || '').split('.').pop()) };
+    });
+  } finally { fs.unlink(file, () => {}); }
+});
+
+// set an ASC CDL on one node of the current grade, then export the rendered frame
+handle('applyCDL', async ({ nodeIndex, label, cdl }) => {
+  if (!session) throw new Error('Session ekak na.');
+  const { project, item } = await ctx();
+  const graph = await graphOf(item);
+  let idx = nodeIndex;
+  if (label && (await graph.GetNodeLabel(idx)) !== label) {
+    const n = await graph.GetNumNodes(); idx = 0;
+    for (let i = 1; i <= n; i++) if ((await graph.GetNodeLabel(i)) === label) { idx = i; break; }
+    if (!idx) throw new Error(`"${label}" node eka grade eke hambune na.`);
+  }
+  const f = v => v.map(x => (+x).toFixed(5)).join(' ');
+  const ok = await item.SetCDL({ NodeIndex: String(idx), Slope: f(cdl.slope), Offset: f(cdl.offset), Power: f(cdl.power), Saturation: (+cdl.sat).toFixed(5) });
+  if (!ok) throw new Error('SetCDL eka fail una (node ' + idx + ').');
+  return { frame: await exportFrame(project, 'cdl'), nodeIndex: idx };
 });
 
 handle('restore', async () => {

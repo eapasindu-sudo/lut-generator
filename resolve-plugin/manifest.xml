@@ -3,7 +3,7 @@
     <Plugin>
         <Id>com.eapasindu.copycat</Id>
         <Name>CopyCat</Name>
-        <Version>1.2.0</Version>
+        <Version>1.3.0</Version>
         <Description>Copy the grade of a reference image into an editable node tree</Description>
         <FilePath>main.js</FilePath>
     </Plugin>
