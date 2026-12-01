@@ -75,6 +75,22 @@ async function exportFrame(project, tag) {
   return buf;
 }
 
+const isStale = e => /proxy object|proxyId|invalid object/i.test(String(e && e.message || e));
+// Resolve invalidates graph (and sometimes item) proxies after a grade/version change:
+// always fetch fresh ones, and retry when a stale proxy slips through.
+async function withGraph(fn, tries = 3) {
+  for (let a = 0; ; a++) {
+    try {
+      const c = await ctx();
+      const g = await graphOf(c.item);
+      return await fn(g, c);
+    } catch (e) {
+      if (a < tries - 1 && isStale(e)) { log('stale proxy, retrying', e.message); await wait(350); continue; }
+      throw e;
+    }
+  }
+}
+
 async function graphOf(item) {
   const g = await item.GetNodeGraph(1);
   if (!g) throw new Error('Node graph eka ganna bari una.');
@@ -82,18 +98,18 @@ async function graphOf(item) {
 }
 
 async function applyNodes(nodes, label, quiet) {
-  const { project, item } = await ctx();
+  const { project } = await ctx();
   const drx = await buildDRX(nodes, { label, width: session.width, height: session.height });
   fs.mkdirSync(TMP, { recursive: true });
   const file = path.join(TMP, `copycat-${Date.now()}.drx`);
   fs.writeFileSync(file, drx);
-  const graph = await graphOf(item);
-  const ok = await graph.ApplyGradeFromDRX(file, 0);
+  const ok = await withGraph(g => g.ApplyGradeFromDRX(file, 0));
   fs.unlink(file, () => {});
   if (!ok) throw new Error('Resolve eka grade (DRX) eka apply kale na.');
   if (session.lutPath) {
-    const lutOk = await graph.SetLUT(1, session.lutPath);
-    if (!lutOk) log('SetLUT failed', session.lutPath);
+    await wait(150);
+    const lutOk = await withGraph(g => g.SetLUT(1, session.lutPath));
+    if (!lutOk) log('SetLUT returned false', session.lutPath);
   }
   if (quiet) return null;
   return exportFrame(project, 'graded');
@@ -129,6 +145,7 @@ handle('prepare', async ({ space, lutText, lutName, pgDrx }) => {
     const ccVersion = `CopyCat ${n}`;
     if (!(await item.AddVersion(ccVersion, 0))) throw new Error('Aluth colour version ekak hadanna bari una.');
     if (!(await item.LoadVersionByName(ccVersion, 0))) throw new Error('CopyCat version eka load karanna bari una.');
+    await wait(200);
     session = {
       itemId: await item.GetUniqueId(), original, ccVersion,
       width: +(await project.GetSetting('timelineResolutionWidth')) || 1920,
@@ -139,17 +156,19 @@ handle('prepare', async ({ space, lutText, lutName, pgDrx }) => {
   session.lutPath = null;
   if (pgDrx) {
     // the user's own PowerGrade, applied exactly as Resolve exported it
-    const graph = await graphOf(item);
-    await graph.ResetAllGrades();
+    await withGraph(g => g.ResetAllGrades());
     fs.mkdirSync(TMP, { recursive: true });
     const file = path.join(TMP, `powergrade-${Date.now()}.drx`);
     fs.writeFileSync(file, pgDrx);
-    const ok = await graph.ApplyGradeFromDRX(file, 0);
+    const ok = await withGraph(g => g.ApplyGradeFromDRX(file, 0));
     fs.unlink(file, () => {});
     if (!ok) throw new Error('Resolve eka oyage PowerGrade (.drx) eka apply kale na.');
-    const labels = [];
-    const n = await graph.GetNumNodes();
-    for (let i = 1; i <= n; i++) labels.push({ index: i, label: (await graph.GetNodeLabel(i)) || '' });
+    await wait(150);
+    const labels = await withGraph(async g => {
+      const out = [], n = await g.GetNumNodes();
+      for (let i = 1; i <= n; i++) out.push({ index: i, label: (await g.GetNodeLabel(i)) || '' });
+      return out;
+    });
     session.pgLabels = labels;
     return { frame: await exportFrame(project, 'powergrade'), width: session.width, height: session.height, labels };
   }
@@ -164,8 +183,7 @@ handle('prepare', async ({ space, lutText, lutName, pgDrx }) => {
       throw new Error('Input LUT eka Resolve LUT folder ekata liyanna bari una (' + e.code + '). CopyCat installer eka aye run karanna.');
     }
   }
-  const graph = await graphOf(item);
-  await graph.ResetAllGrades();
+  await withGraph(g => g.ResetAllGrades());
   const neutral = await applyNodes([{ label: 'INPUT', params: null }], 'CopyCat input');
   return { frame: neutral, width: session.width, height: session.height };
 });
@@ -203,13 +221,12 @@ handle('pgNodes', async ({ drxText }) => {
 // apply the user's PowerGrade with some Primary values changed (everything else byte-exact)
 handle('applyPatched', async ({ pgDrx, edits }) => {
   if (!session) throw new Error('Session ekak na.');
-  const { project, item } = await ctx();
+  const { project } = await ctx();
   const xml = patchDRX(pgDrx, edits);
   fs.mkdirSync(TMP, { recursive: true });
   const file = path.join(TMP, `powergrade-patched-${Date.now()}.drx`);
   fs.writeFileSync(file, xml);
-  const graph = await graphOf(item);
-  const ok = await graph.ApplyGradeFromDRX(file, 0);
+  const ok = await withGraph(g => g.ApplyGradeFromDRX(file, 0));
   fs.unlink(file, () => {});
   if (!ok) throw new Error('Resolve eka wenas karapu PowerGrade eka apply kale na.');
   return { frame: await exportFrame(project, 'patched') };
@@ -218,16 +235,15 @@ handle('applyPatched', async ({ pgDrx, edits }) => {
 // set an ASC CDL on one node of the current grade, then export the rendered frame
 handle('applyCDL', async ({ nodeIndex, label, cdl }) => {
   if (!session) throw new Error('Session ekak na.');
-  const { project, item } = await ctx();
-  const graph = await graphOf(item);
-  let idx = nodeIndex;
-  if (label && (await graph.GetNodeLabel(idx)) !== label) {
-    const n = await graph.GetNumNodes(); idx = 0;
-    for (let i = 1; i <= n; i++) if ((await graph.GetNodeLabel(i)) === label) { idx = i; break; }
-    if (!idx) throw new Error(`"${label}" node eka grade eke hambune na.`);
-  }
+  const { project } = await ctx();
+  const idx = await withGraph(async g => {
+    if (!label || (await g.GetNodeLabel(nodeIndex)) === label) return nodeIndex;
+    const n = await g.GetNumNodes();
+    for (let i = 1; i <= n; i++) if ((await g.GetNodeLabel(i)) === label) return i;
+    throw new Error(`"${label}" node eka grade eke hambune na.`);
+  });
   const f = v => v.map(x => (+x).toFixed(5)).join(' ');
-  const ok = await item.SetCDL({ NodeIndex: String(idx), Slope: f(cdl.slope), Offset: f(cdl.offset), Power: f(cdl.power), Saturation: (+cdl.sat).toFixed(5) });
+  const ok = await withGraph((g, c) => c.item.SetCDL({ NodeIndex: String(idx), Slope: f(cdl.slope), Offset: f(cdl.offset), Power: f(cdl.power), Saturation: (+cdl.sat).toFixed(5) }));
   if (!ok) throw new Error('SetCDL eka fail una (node ' + idx + ').');
   return { frame: await exportFrame(project, 'cdl'), nodeIndex: idx };
 });
